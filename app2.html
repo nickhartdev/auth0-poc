@@ -1,0 +1,276 @@
+<!doctype html>
+<html>
+  <head>
+    <title>App 2 (Catalog) - Auth0 POC</title>
+    <script src="https://cdn.auth0.com/js/auth0-spa-js/2.1/auth0-spa-js.production.js"></script>
+    <style>
+      body {
+        font-family: system-ui, sans-serif;
+        max-width: 800px;
+        margin: 40px auto;
+        padding: 0 20px;
+      }
+      .app-banner {
+        background: #9b59b6;
+        color: white;
+        padding: 16px;
+        border-radius: 4px;
+        margin-bottom: 24px;
+      }
+      .app-banner h1 {
+        margin: 0;
+      }
+      button {
+        padding: 10px 20px;
+        margin-right: 10px;
+        cursor: pointer;
+      }
+      button:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+      }
+      pre {
+        background: #f4f4f4;
+        padding: 16px;
+        overflow-x: auto;
+        border-radius: 4px;
+      }
+      .config-section {
+        background: #f3e8f8;
+        padding: 16px;
+        border-radius: 4px;
+        margin-bottom: 24px;
+      }
+      .config-section input {
+        width: 100%;
+        padding: 8px;
+        margin: 4px 0 12px 0;
+        box-sizing: border-box;
+      }
+      .config-section label {
+        font-weight: 600;
+        font-size: 14px;
+      }
+      .status {
+        padding: 12px;
+        border-radius: 4px;
+        margin: 16px 0;
+      }
+      .status.authenticated {
+        background: #d4edda;
+        color: #155724;
+      }
+      .status.unauthenticated {
+        background: #f8d7da;
+        color: #721c24;
+      }
+      .claim-highlight {
+        background: #fff3cd;
+        padding: 2px 6px;
+        border-radius: 3px;
+        font-weight: bold;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        margin: 16px 0;
+      }
+      th,
+      td {
+        text-align: left;
+        padding: 8px;
+        border-bottom: 1px solid #ddd;
+      }
+      th {
+        background: #f4f4f4;
+      }
+      .copy-btn {
+        font-size: 12px;
+        padding: 4px 8px;
+      }
+      .other-app {
+        margin-top: 24px;
+        padding: 16px;
+        background: #f0f0f0;
+        border-radius: 4px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="app-banner">
+      <h1>App 2: Catalog</h1>
+      <div>Port 3001</div>
+    </div>
+
+    <div class="config-section">
+      <h3>Configuration</h3>
+      <label>Domain</label>
+      <input type="text" id="domain" placeholder="your-tenant.auth0.com" />
+
+      <label>Client ID (this app)</label>
+      <input type="text" id="clientId" placeholder="Client ID for App 2" />
+
+      <label>Audience (optional)</label>
+      <input
+        type="text"
+        id="audience"
+        placeholder="https://your-api-identifier"
+      />
+
+      <div style="margin-top: 12px">
+        <button onclick="initApp()">Initialize</button>
+        <button onclick="saveConfig()" style="background: #eee">
+          Save Config
+        </button>
+      </div>
+    </div>
+
+    <div class="status unauthenticated" id="status">Not authenticated</div>
+
+    <div>
+      <button id="loginBtn" onclick="login()" disabled>Login</button>
+      <button id="logoutBtn" onclick="logout()" disabled>Logout</button>
+    </div>
+
+    <h3>Token Claims</h3>
+    <table id="claimsTable">
+      <tr>
+        <th>Claim</th>
+        <th>Value</th>
+        <th></th>
+      </tr>
+      <tr>
+        <td colspan="3">Login to see claims</td>
+      </tr>
+    </table>
+
+    <h3>Raw ID Token</h3>
+    <pre id="rawToken">Login to see raw token</pre>
+
+    <div class="other-app">
+      <strong>Compare with App 1:</strong> Open
+      <a href="http://localhost:3000/app1.html" target="_blank"
+        >http://localhost:3000/app1.html</a
+      >
+      in another tab
+    </div>
+
+    <script>
+      const APP_NUM = 2;
+      const STORAGE_KEY = "auth0PocConfig";
+      let auth0Client = null;
+
+      window.onload = async () => {
+        const saved = localStorage.getItem(STORAGE_KEY);
+        if (saved) {
+          const config = JSON.parse(saved);
+          document.getElementById("domain").value = config.domain || "";
+          document.getElementById("clientId").value =
+            config[`clientId${APP_NUM}`] || "";
+          document.getElementById("audience").value = config.audience || "";
+        }
+      };
+
+      function saveConfig() {
+        const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}");
+        saved.domain = document.getElementById("domain").value;
+        saved[`clientId${APP_NUM}`] = document.getElementById("clientId").value;
+        saved.audience = document.getElementById("audience").value;
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(saved));
+        alert("Config saved");
+      }
+
+      async function initApp() {
+        const domain = document.getElementById("domain").value;
+        const clientId = document.getElementById("clientId").value;
+        const audience = document.getElementById("audience").value;
+
+        if (!domain || !clientId) {
+          alert("Please enter domain and client ID");
+          return;
+        }
+
+        try {
+          auth0Client = await auth0.createAuth0Client({
+            domain: domain,
+            clientId: clientId,
+            authorizationParams: {
+              redirect_uri: window.location.origin + window.location.pathname,
+              audience: audience || undefined,
+            },
+          });
+
+          if (window.location.search.includes("code=")) {
+            await auth0Client.handleRedirectCallback();
+            window.history.replaceState(
+              {},
+              document.title,
+              window.location.pathname,
+            );
+          }
+
+          await updateUI();
+
+          document.getElementById("loginBtn").disabled = false;
+          document.getElementById("logoutBtn").disabled = false;
+        } catch (error) {
+          console.error("Init error:", error);
+          alert("Error initializing Auth0: " + error.message);
+        }
+      }
+
+      async function login() {
+        console.log(`options: ${JSON.stringify(auth0Client.options)}`);
+        await auth0Client.loginWithRedirect();
+      }
+
+      async function logout() {
+        await auth0Client.logout({
+          logoutParams: {
+            returnTo: window.location.origin + window.location.pathname,
+          },
+        });
+      }
+
+      function copyToClipboard(text) {
+        navigator.clipboard.writeText(text);
+      }
+
+      async function updateUI() {
+        const isAuthenticated = await auth0Client.isAuthenticated();
+        const statusEl = document.getElementById("status");
+
+        if (isAuthenticated) {
+          statusEl.textContent = "Authenticated";
+          statusEl.className = "status authenticated";
+
+          const claims = await auth0Client.getIdTokenClaims();
+
+          const importantClaims = ["org_id", "azp", "sub", "email", "iss"];
+          let tableHtml = "<tr><th>Claim</th><th>Value</th><th></th></tr>";
+
+          for (const claim of importantClaims) {
+            const value = claims[claim] || "N/A";
+            const highlight =
+              claim === "org_id" ? 'class="claim-highlight"' : "";
+            tableHtml += `<tr>
+            <td>${claim}</td>
+            <td ${highlight}>${value}</td>
+            <td><button class="copy-btn" onclick="copyToClipboard('${value}')">Copy</button></td>
+          </tr>`;
+          }
+
+          document.getElementById("claimsTable").innerHTML = tableHtml;
+          document.getElementById("rawToken").textContent = JSON.stringify(
+            claims,
+            null,
+            2,
+          );
+        } else {
+          statusEl.textContent = "Not authenticated";
+          statusEl.className = "status unauthenticated";
+        }
+      }
+    </script>
+  </body>
+</html>

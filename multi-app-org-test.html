@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Auth0 Multi-App Org POC</title>
+  <script src="https://cdn.auth0.com/js/auth0-spa-js/2.1/auth0-spa-js.production.js"></script>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 800px; margin: 40px auto; padding: 0 20px; }
+    h1 { margin-bottom: 8px; }
+    .app-label { font-size: 14px; color: #666; margin-bottom: 24px; }
+    button { padding: 10px 20px; margin-right: 10px; cursor: pointer; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    pre { background: #f4f4f4; padding: 16px; overflow-x: auto; border-radius: 4px; }
+    .config-section { background: #e8f4f8; padding: 16px; border-radius: 4px; margin-bottom: 24px; }
+    .config-section input { width: 100%; padding: 8px; margin: 4px 0 12px 0; box-sizing: border-box; }
+    .config-section label { font-weight: 600; font-size: 14px; }
+    .status { padding: 12px; border-radius: 4px; margin: 16px 0; }
+    .status.authenticated { background: #d4edda; color: #155724; }
+    .status.unauthenticated { background: #f8d7da; color: #721c24; }
+    .claim-highlight { background: #fff3cd; padding: 2px 6px; border-radius: 3px; }
+    table { width: 100%; border-collapse: collapse; margin: 16px 0; }
+    th, td { text-align: left; padding: 8px; border-bottom: 1px solid #ddd; }
+    th { background: #f4f4f4; }
+  </style>
+</head>
+<body>
+  <h1>Auth0 Multi-App Org Test</h1>
+  <div class="app-label" id="appLabel">Configure an app below</div>
+
+  <div class="config-section">
+    <h3>Configuration</h3>
+    <label>Domain</label>
+    <input type="text" id="domain" placeholder="your-tenant.auth0.com">
+
+    <label>Client ID (App 1 - e.g., Transform)</label>
+    <input type="text" id="clientId1" placeholder="Client ID for first app">
+
+    <label>Client ID (App 2 - e.g., Catalog)</label>
+    <input type="text" id="clientId2" placeholder="Client ID for second app">
+
+    <label>Audience (optional)</label>
+    <input type="text" id="audience" placeholder="https://your-api-identifier">
+
+    <div style="margin-top: 12px;">
+      <button onclick="initApp(1)">Use App 1</button>
+      <button onclick="initApp(2)">Use App 2</button>
+      <button onclick="saveConfig()" style="float: right; background: #eee;">Save Config</button>
+    </div>
+  </div>
+
+  <div class="status unauthenticated" id="status">Not authenticated</div>
+
+  <div>
+    <button id="loginBtn" onclick="login()" disabled>Login with Organization</button>
+    <button id="loginPromptBtn" onclick="loginWithOrgPrompt()" disabled>Login (Org Picker)</button>
+    <button id="logoutBtn" onclick="logout()" disabled>Logout</button>
+  </div>
+
+  <h3>Token Claims</h3>
+  <div id="claims">
+    <p>Login to see token claims</p>
+  </div>
+
+  <h3>Key Claims to Compare</h3>
+  <table>
+    <thead>
+      <tr>
+        <th>Claim</th>
+        <th>App 1 Value</th>
+        <th>App 2 Value</th>
+        <th>Expected</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>org_id</code></td>
+        <td id="app1OrgId">-</td>
+        <td id="app2OrgId">-</td>
+        <td>Same</td>
+      </tr>
+      <tr>
+        <td><code>azp</code> (client_id)</td>
+        <td id="app1Azp">-</td>
+        <td id="app2Azp">-</td>
+        <td>Different</td>
+      </tr>
+      <tr>
+        <td><code>sub</code> (user_id)</td>
+        <td id="app1Sub">-</td>
+        <td id="app2Sub">-</td>
+        <td>Same</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h3>Raw ID Token</h3>
+  <pre id="rawToken">Login to see raw token</pre>
+
+  <script>
+    let auth0Client = null;
+    let currentApp = null;
+
+    // Load saved config from localStorage
+    window.onload = async () => {
+      const saved = localStorage.getItem('auth0PocConfig');
+      if (saved) {
+        const config = JSON.parse(saved);
+        document.getElementById('domain').value = config.domain || '';
+        document.getElementById('clientId1').value = config.clientId1 || '';
+        document.getElementById('clientId2').value = config.clientId2 || '';
+        document.getElementById('audience').value = config.audience || '';
+      }
+
+      // Load saved comparison data
+      const comparison = localStorage.getItem('auth0PocComparison');
+      if (comparison) {
+        const data = JSON.parse(comparison);
+        if (data.app1) {
+          document.getElementById('app1OrgId').textContent = data.app1.org_id || '-';
+          document.getElementById('app1Azp').textContent = data.app1.azp || '-';
+          document.getElementById('app1Sub').textContent = data.app1.sub || '-';
+        }
+        if (data.app2) {
+          document.getElementById('app2OrgId').textContent = data.app2.org_id || '-';
+          document.getElementById('app2Azp').textContent = data.app2.azp || '-';
+          document.getElementById('app2Sub').textContent = data.app2.sub || '-';
+        }
+      }
+    };
+
+    function saveConfig() {
+      const config = {
+        domain: document.getElementById('domain').value,
+        clientId1: document.getElementById('clientId1').value,
+        clientId2: document.getElementById('clientId2').value,
+        audience: document.getElementById('audience').value
+      };
+      localStorage.setItem('auth0PocConfig', JSON.stringify(config));
+      alert('Config saved to localStorage');
+    }
+
+    async function initApp(appNum) {
+      const domain = document.getElementById('domain').value;
+      const clientId = document.getElementById(`clientId${appNum}`).value;
+      const audience = document.getElementById('audience').value;
+
+      if (!domain || !clientId) {
+        alert('Please enter domain and client ID');
+        return;
+      }
+
+      currentApp = appNum;
+      document.getElementById('appLabel').textContent = `Active: App ${appNum} (${clientId.substring(0, 8)}...)`;
+
+      try {
+        auth0Client = await auth0.createAuth0Client({
+          domain: domain,
+          clientId: clientId,
+          authorizationParams: {
+            redirect_uri: window.location.origin + window.location.pathname,
+            audience: audience || undefined
+          }
+        });
+
+        // Handle redirect callback
+        if (window.location.search.includes('code=')) {
+          await auth0Client.handleRedirectCallback();
+          window.history.replaceState({}, document.title, window.location.pathname);
+        }
+
+        await updateUI();
+
+        document.getElementById('loginBtn').disabled = false;
+        document.getElementById('loginPromptBtn').disabled = false;
+        document.getElementById('logoutBtn').disabled = false;
+
+      } catch (error) {
+        console.error('Init error:', error);
+        alert('Error initializing Auth0: ' + error.message);
+      }
+    }
+
+    async function login() {
+      await auth0Client.loginWithRedirect({
+        authorizationParams: {
+          organization: undefined // Let Auth0 handle org discovery
+        }
+      });
+    }
+
+    async function loginWithOrgPrompt() {
+      await auth0Client.loginWithRedirect({
+        authorizationParams: {
+          prompt: 'login'
+        }
+      });
+    }
+
+    async function logout() {
+      await auth0Client.logout({
+        logoutParams: {
+          returnTo: window.location.origin + window.location.pathname
+        }
+      });
+    }
+
+    async function updateUI() {
+      const isAuthenticated = await auth0Client.isAuthenticated();
+      const statusEl = document.getElementById('status');
+
+      if (isAuthenticated) {
+        statusEl.textContent = `Authenticated via App ${currentApp}`;
+        statusEl.className = 'status authenticated';
+
+        const claims = await auth0Client.getIdTokenClaims();
+
+        // Display claims
+        const claimsHtml = `
+          <table>
+            <tr><th>Claim</th><th>Value</th></tr>
+            <tr><td>org_id</td><td class="claim-highlight"><strong>${claims.org_id || 'N/A'}</strong></td></tr>
+            <tr><td>azp (client_id)</td><td>${claims.azp}</td></tr>
+            <tr><td>sub (user_id)</td><td>${claims.sub}</td></tr>
+            <tr><td>email</td><td>${claims.email || 'N/A'}</td></tr>
+            <tr><td>iss (issuer)</td><td>${claims.iss}</td></tr>
+            <tr><td>aud (audience)</td><td>${Array.isArray(claims.aud) ? claims.aud.join(', ') : claims.aud}</td></tr>
+          </table>
+        `;
+        document.getElementById('claims').innerHTML = claimsHtml;
+        document.getElementById('rawToken').textContent = JSON.stringify(claims, null, 2);
+
+        // Save to comparison table
+        const comparison = JSON.parse(localStorage.getItem('auth0PocComparison') || '{}');
+        comparison[`app${currentApp}`] = {
+          org_id: claims.org_id || 'N/A',
+          azp: claims.azp,
+          sub: claims.sub
+        };
+        localStorage.setItem('auth0PocComparison', JSON.stringify(comparison));
+
+        // Update comparison table
+        document.getElementById(`app${currentApp}OrgId`).textContent = claims.org_id || 'N/A';
+        document.getElementById(`app${currentApp}Azp`).textContent = claims.azp;
+        document.getElementById(`app${currentApp}Sub`).textContent = claims.sub;
+
+      } else {
+        statusEl.textContent = 'Not authenticated';
+        statusEl.className = 'status unauthenticated';
+      }
+    }
+  </script>
+</body>
+</html>
